@@ -28,7 +28,7 @@ export const Route = createFileRoute("/about")({
 const links = [
   {
     label: "Source code on GitHub",
-    href: "https://github.com/mayasamantha-arch/scaled-cs-agent",
+    href: "https://github.com/mayasamantha-arch/healthy-handoff-hub",
     icon: Github,
   },
   {
