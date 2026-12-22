@@ -352,3 +352,298 @@ export function summarise(analyses: Analysis[]): Summary {
       .reduce((s, x) => s + x.account.arr_eur, 0),
   };
 }
+
+// ---------------------------------------------------------------------------
+// Simulated handover email workflow. No real email is ever sent.
+// ---------------------------------------------------------------------------
+
+export interface Csm {
+  id: string;
+  name: string;
+  email: string;
+  role: "CSM" | "CS Manager";
+  regions: string[];
+  languages: string[];
+}
+
+const ALL_REGIONS = ["Southern Europe", "UK & Ireland", "DACH", "Nordics", "Middle East"];
+
+/** Escalation contact. Covers every region and takes accounts no CSM covers. */
+export const CS_MANAGER: Csm = {
+  id: "csm-manager",
+  name: "Claire Dubois",
+  email: "claire.dubois@example.com",
+  role: "CS Manager",
+  regions: ALL_REGIONS,
+  languages: ["English", "French"],
+};
+
+/** Fictional team. Every address is @example.com. */
+export const CSM_TEAM: readonly Csm[] = [
+  {
+    id: "csm-se-1",
+    name: "Giulia Moretti",
+    email: "giulia.moretti@example.com",
+    role: "CSM",
+    regions: ["Southern Europe"],
+    languages: ["Italian", "Spanish", "English"],
+  },
+  {
+    id: "csm-se-2",
+    name: "Tiago Ferreira",
+    email: "tiago.ferreira@example.com",
+    role: "CSM",
+    regions: ["Southern Europe"],
+    languages: ["Portuguese", "Spanish", "English"],
+  },
+  {
+    id: "csm-uki",
+    name: "Hannah Whitfield",
+    email: "hannah.whitfield@example.com",
+    role: "CSM",
+    regions: ["UK & Ireland"],
+    languages: ["English"],
+  },
+  {
+    id: "csm-dach",
+    name: "Lukas Brandt",
+    email: "lukas.brandt@example.com",
+    role: "CSM",
+    regions: ["DACH"],
+    languages: ["German", "English"],
+  },
+  {
+    id: "csm-nordics",
+    name: "Ingrid Solberg",
+    email: "ingrid.solberg@example.com",
+    role: "CSM",
+    regions: ["Nordics"],
+    languages: ["Norwegian", "Swedish", "English"],
+  },
+  {
+    id: "csm-me",
+    name: "Omar Al-Farsi",
+    email: "omar.alfarsi@example.com",
+    role: "CSM",
+    regions: ["Middle East"],
+    languages: ["Arabic", "English"],
+  },
+  CS_MANAGER,
+];
+
+/**
+ * Gives every account that needs a human to the CSM covering its region.
+ * When two CSMs cover it, the one with fewer accounts so far gets it.
+ */
+export function assignCsms(analyses: Analysis[]): Map<string, Csm> {
+  const load = new Map<string, number>();
+  const out = new Map<string, Csm>();
+  for (const x of analyses) {
+    if (!x.needsHuman) continue;
+    let pick = CS_MANAGER;
+    let best = Infinity;
+    for (const c of CSM_TEAM) {
+      if (c.role !== "CSM" || !c.regions.includes(x.account.region)) continue;
+      const n = load.get(c.id) ?? 0;
+      if (n < best) {
+        best = n;
+        pick = c;
+      }
+    }
+    load.set(pick.id, (load.get(pick.id) ?? 0) + 1);
+    out.set(x.account.account_id, pick);
+  }
+  return out;
+}
+
+/** The email the agent writes to the assigned CSM, built from the handover brief. */
+export function handoverEmail(x: Analysis, csm: Csm): { subject: string; body: string } {
+  const a = x.account;
+  const first = csm.name.split(" ")[0] ?? csm.name;
+  const brief = x.output.kind === "brief" ? x.output.body : "";
+  const withArr = brief.replace(
+    "\nSUGGESTED FIRST STEP\n",
+    `\nARR\n${eur(a.arr_eur)}\n\nSUGGESTED FIRST STEP\n`,
+  );
+  return {
+    subject: `Handover: ${a.company_name} – ${x.humanReasons[0] ?? "Needs a human"}`,
+    body: [
+      `Hi ${first},`,
+      "",
+      `The agent is handing ${a.company_name} over to you. Here is what you need to take it from here.`,
+      "",
+      withArr,
+      "",
+      "Please acknowledge this handover so we know the account has an owner.",
+      "",
+      "Scaled CS Agent",
+    ].join("\n"),
+  };
+}
+
+/** One Live run replays this many simulated days. */
+export const RUN_DAYS = 30;
+/** Hours after sending: reminder, escalation to the CS Manager, and the acknowledgement SLA. */
+export const REMINDER_AFTER_H = 48;
+export const ESCALATE_AFTER_H = 96;
+export const SLA_H = 48;
+const DAY_MS = 86_400_000;
+
+/** Simulated hour, from the start of the run, at which account number `index` is handed over. */
+export function handoverHour(index: number, totalAccounts: number): number {
+  return totalAccounts > 0 ? ((index + 1) * RUN_DAYS * 24) / totalAccounts : 0;
+}
+
+/** Start of the simulated run: 30 days before the date the account data was taken. */
+export function runStartMs(accounts: Account[]): number {
+  const first = accounts[0];
+  const today = first
+    ? Date.parse(`${first.renewal_date}T00:00:00Z`) - first.days_to_renewal * DAY_MS
+    : NaN;
+  return (Number.isFinite(today) ? today : Date.UTC(2026, 11, 21)) - RUN_DAYS * DAY_MS;
+}
+
+function hash(text: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+export interface Handover {
+  /** The account ID. */
+  id: string;
+  /** Position of the account in the run. */
+  index: number;
+  analysis: Analysis;
+  csm: Csm;
+  subject: string;
+  body: string;
+  /** Simulated CSM behaviour, in hours after sending. null = never. */
+  openAfter: number | null;
+  ackAfter: number | null;
+}
+
+/**
+ * How the simulated CSM reacts, fixed per account so every run looks the same:
+ * most open and acknowledge in time, some acknowledge only after the reminder,
+ * a few never acknowledge and are escalated.
+ */
+export function simulatedReaction(accountId: string): {
+  openAfter: number | null;
+  ackAfter: number | null;
+} {
+  const bucket = hash(accountId) % 100;
+  const r1 = hash(`${accountId}:open`);
+  const r2 = hash(`${accountId}:ack`);
+  if (bucket < 82) {
+    const openAfter = 1 + (r1 % 20);
+    return { openAfter, ackAfter: openAfter + 1 + (r2 % 20) };
+  }
+  if (bucket < 93) return { openAfter: 10 + (r1 % 30), ackAfter: 52 + (r2 % 36) };
+  return { openAfter: bucket % 2 === 0 ? 20 + (r1 % 60) : null, ackAfter: null };
+}
+
+export function planHandovers(analyses: Analysis[]): Handover[] {
+  const assigned = assignCsms(analyses);
+  const out: Handover[] = [];
+  analyses.forEach((analysis, index) => {
+    const csm = assigned.get(analysis.account.account_id);
+    if (!csm) return;
+    out.push({
+      id: analysis.account.account_id,
+      index,
+      analysis,
+      csm,
+      ...handoverEmail(analysis, csm),
+      ...simulatedReaction(analysis.account.account_id),
+    });
+  });
+  return out;
+}
+
+export type HandoverStatus =
+  "Draft" | "Sent" | "Opened" | "Acknowledged" | "Reminder sent" | "Escalated";
+export const HANDOVER_STATUSES: readonly HandoverStatus[] = [
+  "Draft",
+  "Sent",
+  "Opened",
+  "Acknowledged",
+  "Reminder sent",
+  "Escalated",
+];
+
+export interface HandoverState {
+  status: HandoverStatus;
+  /** Simulated hour of the latest status change (null while a draft). */
+  at: number | null;
+  ackAt: number | null;
+  /** True once the email reached the CS Manager, even if acknowledged later. */
+  escalated: boolean;
+  /** null until the SLA outcome is known. */
+  withinSla: boolean | null;
+}
+
+/**
+ * Status of one handover email at simulated hour `clock`.
+ * sentAt null = still a draft. manualAckAt = someone pressed "Acknowledge handover".
+ */
+export function handoverState(
+  reaction: { openAfter: number | null; ackAfter: number | null },
+  sentAt: number | null,
+  manualAckAt: number | null,
+  clock: number,
+): HandoverState {
+  if (sentAt === null || sentAt > clock) {
+    return { status: "Draft", at: null, ackAt: null, escalated: false, withinSla: null };
+  }
+  const elapsed = clock - sentAt;
+  const acks = [manualAckAt, reaction.ackAfter === null ? null : sentAt + reaction.ackAfter].filter(
+    (t): t is number => t !== null && t <= clock,
+  );
+  if (acks.length) {
+    const ackAt = Math.max(sentAt, Math.min(...acks));
+    return {
+      status: "Acknowledged",
+      at: ackAt,
+      ackAt,
+      escalated: ackAt - sentAt >= ESCALATE_AFTER_H,
+      withinSla: ackAt - sentAt <= SLA_H,
+    };
+  }
+  const open = { ackAt: null, withinSla: elapsed > SLA_H ? false : null };
+  if (elapsed >= ESCALATE_AFTER_H) {
+    return { status: "Escalated", at: sentAt + ESCALATE_AFTER_H, escalated: true, ...open };
+  }
+  if (elapsed >= REMINDER_AFTER_H) {
+    return { status: "Reminder sent", at: sentAt + REMINDER_AFTER_H, escalated: false, ...open };
+  }
+  if (reaction.openAfter !== null && elapsed >= reaction.openAfter) {
+    return { status: "Opened", at: sentAt + reaction.openAfter, escalated: false, ...open };
+  }
+  return { status: "Sent", at: sentAt, escalated: false, ...open };
+}
+
+export interface HandoverKpis {
+  /** Emails that have left the drafts. */
+  sent: number;
+  drafts: number;
+  /** Share of sent emails with a known outcome that were acknowledged within the SLA. null = none yet. */
+  slaPct: number | null;
+  escalations: number;
+}
+
+export function handoverKpis(states: HandoverState[]): HandoverKpis {
+  const sent = states.filter((s) => s.status !== "Draft");
+  const decided = sent.filter((s) => s.withinSla !== null);
+  return {
+    sent: sent.length,
+    drafts: states.length - sent.length,
+    slaPct: decided.length
+      ? (decided.filter((s) => s.withinSla).length / decided.length) * 100
+      : null,
+    escalations: sent.filter((s) => s.escalated).length,
+  };
+}

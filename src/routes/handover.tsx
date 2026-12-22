@@ -2,6 +2,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ArrowDown, ArrowUp, ArrowUpDown, X } from "lucide-react";
 
 import { ReasonTags, SegmentBadge } from "@/components/badges";
+import { CsmName, SimulatedEmailNote, StatusBadge } from "@/components/handover-bits";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import {
@@ -11,7 +12,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { useAgentData } from "@/hooks/use-agent-data";
+import { useAgentData, useHandovers } from "@/hooks/use-agent-data";
 import { SEGMENTS, type Analysis } from "@/lib/agent";
 import { formatEur } from "@/lib/format";
 
@@ -65,6 +66,7 @@ const sorters: Record<SortKey, (a: Analysis, b: Analysis) => number> = {
 
 function HandoverQueue() {
   const { analyses } = useAgentData();
+  const { assigned, byAccount } = useHandovers();
   const search = Route.useSearch();
   const setSearch = Route.useNavigate();
   const navigate = useNavigate();
@@ -170,8 +172,10 @@ function HandoverQueue() {
     <>
       <PageHeader
         title="Handover queue"
-        description="Accounts the agent decided a person should own, and why."
-      />
+        description="Accounts the agent decided a person should own, who they were assigned to, and why."
+      >
+        <SimulatedEmailNote />
+      </PageHeader>
 
       <div className="mb-3 grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
         <Filter label="Region" k="region" values={regions} />
@@ -205,10 +209,13 @@ function HandoverQueue() {
 
       <div className="overflow-hidden rounded-xl border border-border bg-card shadow-card">
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[720px] text-left text-sm">
+          <table className="w-full min-w-[920px] text-left text-sm">
             <thead className="border-b border-border bg-muted/50 text-xs text-muted-foreground">
               <tr>
                 <Head label="Account" k="company" className="pl-5" />
+                <th scope="col" className="px-3 py-2.5 font-medium">
+                  Assigned CSM
+                </th>
                 <Head label="Segment" k="segment" />
                 <Head label="Score" k="score" />
                 <Head label="ARR" k="arr" />
@@ -242,6 +249,26 @@ function HandoverQueue() {
                     <p className="text-xs text-muted-foreground">
                       {a.account.region} · {a.account.channel}
                     </p>
+                  </td>
+                  <td className="max-w-48 px-3 py-3" data-testid="queue-csm">
+                    {(() => {
+                      const csm = assigned.get(a.account.account_id);
+                      const mail = byAccount.get(a.account.account_id);
+                      return csm ? (
+                        <>
+                          <CsmName csm={csm} className="max-w-full font-medium" />
+                          <p className="mt-1">
+                            {mail ? (
+                              <StatusBadge status={mail.status} />
+                            ) : (
+                              <span className="text-xs text-muted-foreground">
+                                Not handed over yet
+                              </span>
+                            )}
+                          </p>
+                        </>
+                      ) : null;
+                    })()}
                   </td>
                   <td className="px-3 py-3">
                     <SegmentBadge segment={a.segment} />

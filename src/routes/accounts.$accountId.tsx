@@ -1,10 +1,19 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowLeft, Check, Mail, Minus, NotebookPen, TriangleAlert } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  Mail,
+  Minus,
+  NotebookPen,
+  TriangleAlert,
+} from "lucide-react";
 
 import { OwnerBadge, SegmentBadge, segmentStyle } from "@/components/badges";
 import { CopyButton } from "@/components/copy-button";
+import { SimulatedEmailNote, StatusBadge } from "@/components/handover-bits";
 import { PageHeader, Panel } from "@/components/page-header";
-import { useAgentData } from "@/hooks/use-agent-data";
+import { useAgentData, useHandovers } from "@/hooks/use-agent-data";
 import { formatEur, formatPct, formatSigned } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -97,6 +106,7 @@ function ScoreRing({ score, color }: { score: number; color: string }) {
 function AccountPage() {
   const { accountId } = Route.useParams();
   const { byId } = useAgentData();
+  const { assigned, byAccount } = useHandovers();
   const x = byId.get(accountId);
 
   const back = (
@@ -121,6 +131,8 @@ function AccountPage() {
   }
 
   const a = x.account;
+  const csm = assigned.get(a.account_id);
+  const mail = byAccount.get(a.account_id);
   const flagged = new Set(x.rules.filter((r) => r.penalty < 0).map((r) => r.id));
   const copyText =
     x.output.kind === "email"
@@ -256,6 +268,38 @@ function AccountPage() {
               ))}
             </ul>
           </Panel>
+
+          {csm ? (
+            <Panel
+              title="Assigned CSM"
+              hint={`Covers ${csm.role === "CS Manager" ? "all regions" : csm.regions.join(", ")} · speaks ${csm.languages.join(", ")}`}
+              action={mail ? <StatusBadge status={mail.status} /> : undefined}
+            >
+              <div data-testid="assigned-csm">
+                <p className="text-base font-semibold text-foreground">{csm.name}</p>
+                <p className="break-words text-sm text-muted-foreground">
+                  {csm.role === "CS Manager" ? "CS Manager" : "Customer Success Manager"} ·{" "}
+                  {csm.email}
+                </p>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+                {mail ? (
+                  <Link
+                    to="/outbox"
+                    search={{ email: a.account_id }}
+                    className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
+                  >
+                    Open the handover email <ArrowRight className="size-4" />
+                  </Link>
+                ) : (
+                  <span className="text-sm text-muted-foreground">
+                    The agent has not reached this account in the current Live run yet.
+                  </span>
+                )}
+                <SimulatedEmailNote />
+              </div>
+            </Panel>
+          ) : null}
 
           <Panel
             title={x.output.kind === "email" ? "Drafted email" : "Handover brief"}

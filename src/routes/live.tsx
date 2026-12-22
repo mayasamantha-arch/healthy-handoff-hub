@@ -2,10 +2,17 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { Check, Pause, Play, RotateCcw } from "lucide-react";
 
 import { OwnerBadge, SegmentBadge } from "@/components/badges";
+import { SimulatedEmailNote } from "@/components/handover-bits";
 import { PageHeader, Panel } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { RUN_SPEEDS, RUN_STEPS, useAgentData, useAgentRun } from "@/hooks/use-agent-data";
+import {
+  RUN_SPEEDS,
+  RUN_STEPS,
+  useAgentData,
+  useAgentRun,
+  useHandovers,
+} from "@/hooks/use-agent-data";
 import type { Analysis } from "@/lib/agent";
 import { formatEur, formatPct, formatSigned } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -55,6 +62,7 @@ function stepText(x: Analysis, step: number): string {
 function LiveRun() {
   const { analyses } = useAgentData();
   const run = useAgentRun();
+  const { assigned, mode } = useHandovers();
   const stepCount = RUN_STEPS.length;
 
   const processed = Math.floor(run.tick / stepCount);
@@ -66,11 +74,27 @@ function LiveRun() {
   let toHuman = 0;
   for (let i = 0; i < processed; i++) if (analyses[i]?.needsHuman) toHuman++;
 
-  const lines: { key: number; index: number; step: number; x: Analysis }[] = [];
+  const lines: { key: string; index: number; step: number; x: Analysis; mail?: string }[] = [];
   for (let t = run.tick - 1; t >= Math.max(0, run.tick - LOG_LINES); t--) {
     const index = Math.floor(t / stepCount);
     const x = analyses[index];
-    if (x) lines.push({ key: t, index, step: t % stepCount, x });
+    if (!x) continue;
+    const step = t % stepCount;
+    // The handover email follows the Act step, so it sits above it in a newest-first log.
+    const csm = step === stepCount - 1 ? assigned.get(x.account.account_id) : undefined;
+    if (csm) {
+      lines.push({
+        key: `${t}-mail`,
+        index,
+        step,
+        x,
+        mail:
+          mode === "auto"
+            ? `✉ Handover sent to ${csm.name}`
+            : `✉ Handover draft for ${csm.name} is waiting for review`,
+      });
+    }
+    lines.push({ key: `${t}`, index, step, x });
   }
 
   const progress = run.totalTicks ? (run.tick / run.totalTicks) * 100 : 0;
@@ -79,8 +103,10 @@ function LiveRun() {
     <>
       <PageHeader
         title="Live run"
-        description="Watch the agent work through the accounts one by one, in four steps."
-      />
+        description="Watch the agent work through the accounts one by one, in four steps. One run replays 30 simulated days, so handover emails get opened, acknowledged, reminded and escalated as it goes."
+      >
+        <SimulatedEmailNote />
+      </PageHeader>
 
       <Panel>
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center">
@@ -278,14 +304,24 @@ function LiveRun() {
                       >
                         {l.x.account.company_name}
                       </Link>{" "}
-                      <span
-                        className={cn(
-                          l.step === 2 && l.x.needsHuman && "text-watch",
-                          l.step === 3 && "text-sidebar-foreground/70",
-                        )}
-                      >
-                        {stepText(l.x, l.step)}
-                      </span>
+                      {l.mail ? (
+                        <Link
+                          to="/outbox"
+                          search={{ email: l.x.account.account_id }}
+                          className="text-healthy underline-offset-2 hover:underline"
+                        >
+                          {l.mail}
+                        </Link>
+                      ) : (
+                        <span
+                          className={cn(
+                            l.step === 2 && l.x.needsHuman && "text-watch",
+                            l.step === 3 && "text-sidebar-foreground/70",
+                          )}
+                        >
+                          {stepText(l.x, l.step)}
+                        </span>
+                      )}
                     </span>
                   </li>
                 ))}

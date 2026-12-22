@@ -1,7 +1,22 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 
-import { analyseAll, summarise, type Account, type Analysis, type Summary } from "@/lib/agent";
+import {
+  analyseAll,
+  handoverHour,
+  handoverKpis,
+  handoverState,
+  planHandovers,
+  runStartMs,
+  summarise,
+  type Account,
+  type Analysis,
+  type Csm,
+  type Handover,
+  type HandoverKpis,
+  type HandoverState,
+  type Summary,
+} from "@/lib/agent";
 import { parseAccountsCsv } from "@/lib/csv";
 
 interface AgentData {
@@ -38,6 +53,33 @@ interface AgentRun {
 }
 
 const RunContext = createContext<AgentRun | null>(null);
+
+export type SendMode = "auto" | "review";
+
+export interface HandoverRow extends Handover, HandoverState {
+  /** Simulated hour at which the agent handed the account over. */
+  handoverAt: number;
+  sentAt: number | null;
+  edited: boolean;
+}
+
+interface Handovers {
+  mode: SendMode;
+  setMode: (mode: SendMode) => void;
+  /** Handover emails for the accounts handed over so far (all of them outside a Live run). */
+  rows: HandoverRow[];
+  byAccount: Map<string, HandoverRow>;
+  /** Assigned CSM for every account that needs a human. */
+  assigned: Map<string, Csm>;
+  kpis: HandoverKpis;
+  /** Turns a simulated hour into a real timestamp in milliseconds. */
+  toMs: (hour: number) => number;
+  approve: (id: string) => void;
+  acknowledge: (id: string) => void;
+  saveEdit: (id: string, subject: string, body: string) => void;
+}
+
+const HandoverContext = createContext<Handovers | null>(null);
 
 export function AgentDataProvider({
   sample,
@@ -82,10 +124,24 @@ export function AgentDataProvider({
   const [running, setRunning] = useState(false);
   const [speed, setSpeed] = useState<number>(2);
 
+  // Simulated handover emails: only choices people make are stored, the status is worked out from the run clock.
+  const [mode, setMode] = useState<SendMode>("auto");
+  const [approved, setApproved] = useState<ReadonlyMap<string, number>>(new Map());
+  const [acks, setAcks] = useState<ReadonlyMap<string, number>>(new Map());
+  const [edits, setEdits] = useState<ReadonlyMap<string, { subject: string; body: string }>>(
+    new Map(),
+  );
+  const clearSends = useCallback(() => {
+    setApproved(new Map());
+    setAcks(new Map());
+  }, []);
+
   useEffect(() => {
     setTick(0);
     setRunning(false);
-  }, [analyses]);
+    clearSends();
+    setEdits(new Map());
+  }, [analyses, clearSends]);
 
   useEffect(() => {
     if (!running) return undefined;
@@ -109,6 +165,8 @@ export function AgentDataProvider({
       setSpeed,
       start: () => {
         if (totalTicks === 0) return;
+        // A new run starts the simulated clock again, so earlier sends no longer apply.
+        if (tick === 0 || tick >= totalTicks) clearSends();
         setTick((t) => (t >= totalTicks ? 0 : t));
         setRunning(true);
       },
@@ -116,14 +174,55 @@ export function AgentDataProvider({
       reset: () => {
         setRunning(false);
         setTick(0);
+        clearSends();
       },
     }),
-    [tick, totalTicks, running, speed],
+    [tick, totalTicks, running, speed, clearSends],
   );
+
+  const plans = useMemo(() => planHandovers(analyses), [analyses]);
+  const assigned = useMemo(() => new Map(plans.map((p) => [p.id, p.csm])), [plans]);
+  const startMs = useMemo(() => runStartMs(accounts), [accounts]);
+  // During a Live run only the accounts processed so far are handed over; otherwise all of them.
+  const inRun = running || (tick > 0 && tick < totalTicks);
+  const processed = inRun ? Math.floor(tick / RUN_STEPS.length) : analyses.length;
+  const clock = handoverHour(processed - 1, analyses.length);
+
+  const handovers = useMemo<Handovers>(() => {
+    const rows = plans
+      .filter((p) => p.index < processed)
+      .map((p): HandoverRow => {
+        const handoverAt = handoverHour(p.index, analyses.length);
+        const sentAt = approved.get(p.id) ?? (mode === "auto" ? handoverAt : null);
+        const edit = edits.get(p.id);
+        return {
+          ...p,
+          ...(edit ?? {}),
+          edited: Boolean(edit),
+          handoverAt,
+          sentAt,
+          ...handoverState(p, sentAt, acks.get(p.id) ?? null, clock),
+        };
+      });
+    return {
+      mode,
+      setMode,
+      rows,
+      byAccount: new Map(rows.map((r) => [r.id, r])),
+      assigned,
+      kpis: handoverKpis(rows),
+      toMs: (hour) => startMs + hour * 3_600_000,
+      approve: (id) => setApproved((m) => new Map(m).set(id, clock)),
+      acknowledge: (id) => setAcks((m) => new Map(m).set(id, clock)),
+      saveEdit: (id, subject, body) => setEdits((m) => new Map(m).set(id, { subject, body })),
+    };
+  }, [plans, assigned, processed, analyses.length, approved, acks, edits, mode, clock, startMs]);
 
   return (
     <DataContext.Provider value={data}>
-      <RunContext.Provider value={run}>{children}</RunContext.Provider>
+      <RunContext.Provider value={run}>
+        <HandoverContext.Provider value={handovers}>{children}</HandoverContext.Provider>
+      </RunContext.Provider>
     </DataContext.Provider>
   );
 }
@@ -137,5 +236,11 @@ export function useAgentData(): AgentData {
 export function useAgentRun(): AgentRun {
   const ctx = useContext(RunContext);
   if (!ctx) throw new Error("useAgentRun must be used inside AgentDataProvider");
+  return ctx;
+}
+
+export function useHandovers(): Handovers {
+  const ctx = useContext(HandoverContext);
+  if (!ctx) throw new Error("useHandovers must be used inside AgentDataProvider");
   return ctx;
 }

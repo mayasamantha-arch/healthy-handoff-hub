@@ -1,12 +1,23 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowRight, Bot, Building2, Euro, ShieldAlert, UserRound } from "lucide-react";
+import {
+  ArrowRight,
+  Bot,
+  Building2,
+  Euro,
+  MailCheck,
+  Send,
+  ShieldAlert,
+  Siren,
+  UserRound,
+} from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, Tooltip, XAxis, YAxis } from "recharts";
 
 import { ReasonTags, SegmentBadge, segmentStyle } from "@/components/badges";
+import { SimulatedEmailNote } from "@/components/handover-bits";
 import { PageHeader, Panel } from "@/components/page-header";
 import { ChartContainer } from "@/components/ui/chart";
-import { useAgentData } from "@/hooks/use-agent-data";
+import { useAgentData, useHandovers } from "@/hooks/use-agent-data";
 import { SEGMENTS } from "@/lib/agent";
 import { formatEur, formatEurCompact } from "@/lib/format";
 
@@ -81,6 +92,7 @@ function Kpi({
 
 function Overview() {
   const { analyses, summary } = useAgentData();
+  const { kpis } = useHandovers();
 
   const segments = SEGMENTS.map((segment) => {
     const rows = analyses.filter((a) => a.segment === segment);
@@ -146,6 +158,37 @@ function Overview() {
             tone="bg-risk/12 text-risk-ink"
           />
         </div>
+      </div>
+
+      <div className="mt-5 mb-2 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold text-muted-foreground">Handover emails</h2>
+        <SimulatedEmailNote />
+      </div>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <Link to="/outbox" className="rounded-xl transition-shadow hover:shadow-md">
+          <Kpi
+            label="Handovers sent"
+            value={kpis.sent.toLocaleString("en-GB")}
+            note={
+              kpis.drafts > 0 ? `${kpis.drafts} waiting for review` : "Emails sent to the CSM team"
+            }
+            icon={Send}
+          />
+        </Link>
+        <Kpi
+          label="Acknowledged within SLA"
+          value={kpis.slaPct === null ? "–" : `${Math.round(kpis.slaPct)}%`}
+          note="Within 2 days of sending"
+          icon={MailCheck}
+          tone="bg-healthy/14 text-healthy-ink"
+        />
+        <Kpi
+          label="Escalations"
+          value={kpis.escalations.toLocaleString("en-GB")}
+          note="To the CS Manager after 4 days"
+          icon={Siren}
+          tone="bg-risk/12 text-risk-ink"
+        />
       </div>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-2">

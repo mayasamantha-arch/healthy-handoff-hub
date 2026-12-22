@@ -1,5 +1,5 @@
 import { Link, useRouterState } from "@tanstack/react-router";
-import { Activity, Info, LayoutDashboard, UsersRound } from "lucide-react";
+import { Activity, Contact, Info, LayoutDashboard, Mail, UsersRound } from "lucide-react";
 
 import {
   Sidebar,
@@ -15,11 +15,13 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { useAgentData } from "@/hooks/use-agent-data";
+import { useAgentData, useHandovers } from "@/hooks/use-agent-data";
 
 const items = [
   { title: "Overview", url: "/", icon: LayoutDashboard },
   { title: "Handover queue", url: "/handover", icon: UsersRound },
+  { title: "Outbox", url: "/outbox", icon: Mail },
+  { title: "Team", url: "/team", icon: Contact },
   { title: "Live run", url: "/live", icon: Activity },
   { title: "About", url: "/about", icon: Info },
 ] as const;
@@ -53,6 +55,7 @@ export function AppSidebar() {
   const collapsed = state === "collapsed";
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const { summary } = useAgentData();
+  const { kpis } = useHandovers();
 
   const isActive = (url: string) =>
     url === "/"
@@ -93,6 +96,11 @@ export function AppSidebar() {
                   {item.url === "/handover" && summary.sentToHuman > 0 ? (
                     <SidebarMenuBadge className="bg-sidebar-primary text-sidebar-primary-foreground">
                       {summary.sentToHuman}
+                    </SidebarMenuBadge>
+                  ) : null}
+                  {item.url === "/outbox" && kpis.drafts > 0 ? (
+                    <SidebarMenuBadge className="bg-watch text-sidebar">
+                      {kpis.drafts}
                     </SidebarMenuBadge>
                   ) : null}
                 </SidebarMenuItem>

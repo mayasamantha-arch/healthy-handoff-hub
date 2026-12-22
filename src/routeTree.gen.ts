@@ -13,6 +13,8 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AboutRouteImport } from './routes/about'
 import { Route as HandoverRouteImport } from './routes/handover'
 import { Route as LiveRouteImport } from './routes/live'
+import { Route as OutboxRouteImport } from './routes/outbox'
+import { Route as TeamRouteImport } from './routes/team'
 import { Route as AccountsAccountIdRouteImport } from './routes/accounts.$accountId'
 
 const IndexRoute = IndexRouteImport.update({
@@ -35,6 +37,16 @@ const LiveRoute = LiveRouteImport.update({
   path: '/live',
   getParentRoute: () => rootRouteImport,
 } as any)
+const OutboxRoute = OutboxRouteImport.update({
+  id: '/outbox',
+  path: '/outbox',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TeamRoute = TeamRouteImport.update({
+  id: '/team',
+  path: '/team',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AccountsAccountIdRoute = AccountsAccountIdRouteImport.update({
   id: '/accounts/$accountId',
   path: '/accounts/$accountId',
@@ -46,6 +58,8 @@ export interface FileRoutesByFullPath {
   '/about': typeof AboutRoute
   '/handover': typeof HandoverRoute
   '/live': typeof LiveRoute
+  '/outbox': typeof OutboxRoute
+  '/team': typeof TeamRoute
   '/accounts/$accountId': typeof AccountsAccountIdRoute
 }
 export interface FileRoutesByTo {
@@ -53,6 +67,8 @@ export interface FileRoutesByTo {
   '/about': typeof AboutRoute
   '/handover': typeof HandoverRoute
   '/live': typeof LiveRoute
+  '/outbox': typeof OutboxRoute
+  '/team': typeof TeamRoute
   '/accounts/$accountId': typeof AccountsAccountIdRoute
 }
 export interface FileRoutesById {
@@ -61,15 +77,38 @@ export interface FileRoutesById {
   '/about': typeof AboutRoute
   '/handover': typeof HandoverRoute
   '/live': typeof LiveRoute
+  '/outbox': typeof OutboxRoute
+  '/team': typeof TeamRoute
   '/accounts/$accountId': typeof AccountsAccountIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/about' | '/handover' | '/live' | '/accounts/$accountId'
+  fullPaths:
+    | '/'
+    | '/about'
+    | '/handover'
+    | '/live'
+    | '/outbox'
+    | '/team'
+    | '/accounts/$accountId'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/about' | '/handover' | '/live' | '/accounts/$accountId'
+  to:
+    | '/'
+    | '/about'
+    | '/handover'
+    | '/live'
+    | '/outbox'
+    | '/team'
+    | '/accounts/$accountId'
   id:
-    '__root__' | '/' | '/about' | '/handover' | '/live' | '/accounts/$accountId'
+    | '__root__'
+    | '/'
+    | '/about'
+    | '/handover'
+    | '/live'
+    | '/outbox'
+    | '/team'
+    | '/accounts/$accountId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -77,6 +116,8 @@ export interface RootRouteChildren {
   AboutRoute: typeof AboutRoute
   HandoverRoute: typeof HandoverRoute
   LiveRoute: typeof LiveRoute
+  OutboxRoute: typeof OutboxRoute
+  TeamRoute: typeof TeamRoute
   AccountsAccountIdRoute: typeof AccountsAccountIdRoute
 }
 
@@ -110,6 +151,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LiveRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/outbox': {
+      id: '/outbox'
+      path: '/outbox'
+      fullPath: '/outbox'
+      preLoaderRoute: typeof OutboxRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/team': {
+      id: '/team'
+      path: '/team'
+      fullPath: '/team'
+      preLoaderRoute: typeof TeamRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/accounts/$accountId': {
       id: '/accounts/$accountId'
       path: '/accounts/$accountId'
@@ -125,6 +180,8 @@ const rootRouteChildren: RootRouteChildren = {
   AboutRoute: AboutRoute,
   HandoverRoute: HandoverRoute,
   LiveRoute: LiveRoute,
+  OutboxRoute: OutboxRoute,
+  TeamRoute: TeamRoute,
   AccountsAccountIdRoute: AccountsAccountIdRoute,
 }
 export const routeTree = rootRouteImport

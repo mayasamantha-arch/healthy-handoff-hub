@@ -34,3 +34,4 @@ use the editor.
 - All agent logic (score, segment, human triage, next action, drafts) lives in `src/lib/agent.ts` only; pages never re-implement a rule. Why: the owner asked for one module, and one source keeps every page consistent.
 - No backend: the sample CSV is fetched in the root route loader and an uploaded CSV replaces it in `src/hooks/use-agent-data.tsx`; pages read accounts from that hook. Why: data is simulated and must be swappable by upload.
 - Rule changes in `src/lib/agent.ts` get a matching case in `src/test/agent.test.ts`.
+- Handover emails are simulated: `src/hooks/use-agent-data.tsx` stores only what a person chose (sending mode, approvals, acknowledgements, edits) and each email's status is derived from the Live run clock by `handoverState` in `src/lib/agent.ts`. Why: no email is ever sent, and a derived status stays consistent on every page.

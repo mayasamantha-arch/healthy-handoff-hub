@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
 
-import { analyseAccount, type Account } from "@/lib/agent";
+import {
+  analyseAccount,
+  assignCsms,
+  CS_MANAGER,
+  CSM_TEAM,
+  handoverEmail,
+  handoverKpis,
+  handoverState,
+  simulatedReaction,
+  SLA_H,
+  type Account,
+} from "@/lib/agent";
 import { parseAccountsCsv } from "@/lib/csv";
 
 const base: Account = {
@@ -175,5 +186,97 @@ describe("next action (first match wins)", () => {
 describe("CSV", () => {
   it("rejects a file with missing columns", () => {
     expect(() => parseAccountsCsv("account_id,company_name\nA,B")).toThrow(/Missing columns/);
+  });
+});
+
+describe("handover emails", () => {
+  const human = (id: string, region: string, over: Partial<Account> = {}) =>
+    analyseAccount({ ...base, account_id: id, region, champion_left: true, ...over });
+
+  it("the team has 7 fictional people on example.com, one of them the CS Manager", () => {
+    expect(CSM_TEAM).toHaveLength(7);
+    expect(CSM_TEAM.every((c) => c.email.endsWith("@example.com"))).toBe(true);
+    expect(CSM_TEAM.filter((c) => c.role === "CS Manager")).toEqual([CS_MANAGER]);
+    const covering = (r: string) =>
+      CSM_TEAM.filter((c) => c.role === "CSM" && c.regions.includes(r)).length;
+    expect(covering("Southern Europe")).toBe(2);
+    for (const r of ["UK & Ireland", "DACH", "Nordics", "Middle East"]) expect(covering(r)).toBe(1);
+  });
+  it("assigns only accounts that need a human, to the CSM covering the region", () => {
+    const map = assignCsms([human("A", "DACH"), run({ account_id: "B" }), human("C", "Nordics")]);
+    expect(map.get("A")?.regions).toEqual(["DACH"]);
+    expect(map.get("C")?.regions).toEqual(["Nordics"]);
+    expect(map.has("B")).toBe(false);
+  });
+  it("balances the load when two CSMs cover a region", () => {
+    const map = assignCsms(["1", "2", "3", "4", "5"].map((id) => human(id, "Southern Europe")));
+    const counts = new Map<string, number>();
+    for (const c of map.values()) counts.set(c.id, (counts.get(c.id) ?? 0) + 1);
+    expect([...counts.values()].sort()).toEqual([2, 3]);
+  });
+  it("a region nobody covers goes to the CS Manager", () => {
+    expect(assignCsms([human("A", "Benelux")]).get("A")).toBe(CS_MANAGER);
+  });
+  it("writes the subject and body from the brief", () => {
+    const x = human("A", "DACH", { arr_eur: 42000 });
+    const csm = assignCsms([x]).get("A");
+    if (!csm) throw new Error("no CSM");
+    const mail = handoverEmail(x, csm);
+    expect(mail.subject).toBe("Handover: Test Co – Champion left");
+    expect(mail.body.startsWith("Hi Lukas,")).toBe(true);
+    for (const part of [
+      "SITUATION",
+      "WHY A HUMAN",
+      "- Champion left",
+      "RENEWAL DATE",
+      "2027-12-01",
+      "ARR\n€42,000",
+      "SUGGESTED FIRST STEP",
+    ]) {
+      expect(mail.body).toContain(part);
+    }
+  });
+  it("is a draft until sent, then opened and acknowledged", () => {
+    const r = { openAfter: 5, ackAfter: 12 };
+    expect(handoverState(r, null, null, 500).status).toBe("Draft");
+    expect(handoverState(r, 100, null, 104).status).toBe("Sent");
+    expect(handoverState(r, 100, null, 105).status).toBe("Opened");
+    const done = handoverState(r, 100, null, 112);
+    expect(done.status).toBe("Acknowledged");
+    expect(done.withinSla).toBe(true);
+  });
+  it("sends a reminder after 2 days and escalates after 4 days", () => {
+    const r = { openAfter: 5, ackAfter: null };
+    expect(handoverState(r, 0, null, 47).status).toBe("Opened");
+    expect(handoverState(r, 0, null, 48).status).toBe("Reminder sent");
+    expect(handoverState(r, 0, null, 95).status).toBe("Reminder sent");
+    const esc = handoverState(r, 0, null, 96);
+    expect(esc.status).toBe("Escalated");
+    expect(esc.escalated).toBe(true);
+    expect(esc.withinSla).toBe(false);
+  });
+  it("pressing Acknowledge handover acknowledges it", () => {
+    const s = handoverState({ openAfter: null, ackAfter: null }, 0, 60, 70);
+    expect(s.status).toBe("Acknowledged");
+    expect(s.withinSla).toBe(false);
+    expect(s.escalated).toBe(false);
+  });
+  it("counts sent, SLA share and escalations", () => {
+    const k = handoverKpis([
+      handoverState({ openAfter: 1, ackAfter: 2 }, 0, null, 200),
+      handoverState({ openAfter: 1, ackAfter: 60 }, 0, null, 200),
+      handoverState({ openAfter: null, ackAfter: null }, 0, null, 200),
+      handoverState({ openAfter: 1, ackAfter: 2 }, 199, null, 200),
+      handoverState({ openAfter: 1, ackAfter: 2 }, null, null, 200),
+    ]);
+    expect(k).toEqual({ sent: 4, drafts: 1, slaPct: (1 / 3) * 100, escalations: 1 });
+  });
+  it("most simulated CSMs acknowledge in time and a few never do", () => {
+    const all = Array.from({ length: 300 }, (_, i) => simulatedReaction(`ACC-${1000 + i}`));
+    const inTime = all.filter((r) => r.ackAfter !== null && r.ackAfter <= SLA_H).length;
+    const never = all.filter((r) => r.ackAfter === null).length;
+    expect(inTime).toBeGreaterThan(180);
+    expect(never).toBeGreaterThan(0);
+    expect(never).toBeLessThan(75);
   });
 });
