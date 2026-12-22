@@ -28,3 +28,9 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project rules
+
+- All agent logic (score, segment, human triage, next action, drafts) lives in `src/lib/agent.ts` only; pages never re-implement a rule. Why: the owner asked for one module, and one source keeps every page consistent.
+- No backend: the sample CSV is fetched in the root route loader and an uploaded CSV replaces it in `src/hooks/use-agent-data.tsx`; pages read accounts from that hook. Why: data is simulated and must be swappable by upload.
+- Rule changes in `src/lib/agent.ts` get a matching case in `src/test/agent.test.ts`.

@@ -1,0 +1,179 @@
+import { describe, expect, it } from "vitest";
+
+import { analyseAccount, type Account } from "@/lib/agent";
+import { parseAccountsCsv } from "@/lib/csv";
+
+const base: Account = {
+  account_id: "ACC-1",
+  company_name: "Test Co",
+  region: "DACH",
+  country: "Germany",
+  channel: "Direct",
+  product: "Backup & Recovery",
+  arr_eur: 10000,
+  licences_purchased: 100,
+  licences_deployed: 90,
+  active_users_30d: 80,
+  logins_trend_90d_pct: 0,
+  support_tickets_90d: 0,
+  open_p1_tickets: 0,
+  nps: 8,
+  last_email_sentiment: "neutral",
+  champion_left: false,
+  days_since_csm_contact: 10,
+  renewal_date: "2027-12-01",
+  days_to_renewal: 200,
+};
+const run = (over: Partial<Account> = {}) => analyseAccount({ ...base, ...over });
+
+describe("health score", () => {
+  it("starts at 100 with no penalties", () => {
+    expect(run().score).toBe(100);
+  });
+  it("deployment under 50% costs 25, under 80% costs 10", () => {
+    expect(run({ licences_deployed: 49 }).score).toBe(75);
+    expect(run({ licences_deployed: 50 }).score).toBe(90);
+    expect(run({ licences_deployed: 79 }).score).toBe(90);
+    expect(run({ licences_deployed: 80 }).score).toBe(100);
+  });
+  it("logins trend below -25% costs 25, below -10% costs 10", () => {
+    expect(run({ logins_trend_90d_pct: -25.1 }).score).toBe(75);
+    expect(run({ logins_trend_90d_pct: -25 }).score).toBe(90);
+    expect(run({ logins_trend_90d_pct: -10.1 }).score).toBe(90);
+    expect(run({ logins_trend_90d_pct: -10 }).score).toBe(100);
+  });
+  it("an open P1 costs 15", () => {
+    expect(run({ open_p1_tickets: 1 }).score).toBe(85);
+  });
+  it("more than 10 tickets in 90 days costs 10", () => {
+    expect(run({ support_tickets_90d: 10 }).score).toBe(100);
+    expect(run({ support_tickets_90d: 11 }).score).toBe(90);
+  });
+  it("NPS of 6 or lower costs 10", () => {
+    expect(run({ nps: 7 }).score).toBe(100);
+    expect(run({ nps: 6 }).score).toBe(90);
+  });
+  it("negative sentiment costs 10", () => {
+    expect(run({ last_email_sentiment: "negative" }).score).toBe(90);
+    expect(run({ last_email_sentiment: "positive" }).score).toBe(100);
+  });
+  it("a departed champion costs 15", () => {
+    expect(run({ champion_left: true }).score).toBe(85);
+  });
+  it("more than 90 days without CSM contact costs 5", () => {
+    expect(run({ days_since_csm_contact: 90 }).score).toBe(100);
+    expect(run({ days_since_csm_contact: 91 }).score).toBe(95);
+  });
+  it("never goes below 0", () => {
+    const worst = run({
+      licences_deployed: 10,
+      logins_trend_90d_pct: -50,
+      open_p1_tickets: 2,
+      support_tickets_90d: 20,
+      nps: 2,
+      last_email_sentiment: "negative",
+      champion_left: true,
+      days_since_csm_contact: 200,
+    });
+    expect(worst.score).toBe(0);
+  });
+});
+
+describe("segment", () => {
+  it("Expansion needs score >= 80, logins > 15 and NPS >= 9", () => {
+    expect(run({ logins_trend_90d_pct: 15.1, nps: 9 }).segment).toBe("Expansion");
+    expect(run({ logins_trend_90d_pct: 15, nps: 9 }).segment).toBe("Healthy");
+    expect(run({ logins_trend_90d_pct: 20, nps: 8 }).segment).toBe("Healthy");
+    // score 75
+    expect(run({ logins_trend_90d_pct: 20, nps: 10, licences_deployed: 40 }).segment).toBe(
+      "Healthy",
+    );
+  });
+  it("Healthy from 70, Watch from 45, otherwise At risk", () => {
+    expect(run({ open_p1_tickets: 1, champion_left: true }).score).toBe(70);
+    expect(run({ open_p1_tickets: 1, champion_left: true }).segment).toBe("Healthy");
+    const watch = run({
+      licences_deployed: 40,
+      logins_trend_90d_pct: -30,
+      days_since_csm_contact: 100,
+    });
+    expect(watch.score).toBe(45);
+    expect(watch.segment).toBe("Watch");
+    const risk = run({ licences_deployed: 40, logins_trend_90d_pct: -30, nps: 5 });
+    expect(risk.score).toBe(40);
+    expect(risk.segment).toBe("At risk");
+  });
+});
+
+describe("needs a human", () => {
+  const atRisk = { licences_deployed: 40, logins_trend_90d_pct: -30, nps: 5 };
+  const watch = { licences_deployed: 40, logins_trend_90d_pct: -30 };
+
+  it("healthy small account stays with the agent", () => {
+    const a = run();
+    expect(a.needsHuman).toBe(false);
+    expect(a.owner).toBe("agent");
+    expect(a.output.kind).toBe("email");
+  });
+  it("At risk with renewal within 120 days", () => {
+    expect(run({ ...atRisk, days_to_renewal: 120 }).needsHuman).toBe(true);
+    expect(run({ ...atRisk, days_to_renewal: 121 }).needsHuman).toBe(false);
+  });
+  it("Watch or At risk with ARR of 30,000 or more", () => {
+    expect(run({ ...watch, arr_eur: 30000 }).needsHuman).toBe(true);
+    expect(run({ ...watch, arr_eur: 29999 }).needsHuman).toBe(false);
+    expect(run({ ...atRisk, arr_eur: 30000 }).needsHuman).toBe(true);
+    expect(run({ arr_eur: 90000 }).needsHuman).toBe(false);
+  });
+  it("champion left", () => {
+    const a = run({ champion_left: true });
+    expect(a.needsHuman).toBe(true);
+    expect(a.humanReasons).toEqual(["Champion left"]);
+  });
+  it("open P1 together with negative sentiment", () => {
+    expect(run({ open_p1_tickets: 1, last_email_sentiment: "negative" }).needsHuman).toBe(true);
+    expect(run({ open_p1_tickets: 1 }).needsHuman).toBe(false);
+    expect(run({ last_email_sentiment: "negative" }).needsHuman).toBe(false);
+  });
+  it("Expansion with ARR of 30,000 or more", () => {
+    const exp = { logins_trend_90d_pct: 20, nps: 9 };
+    expect(run({ ...exp, arr_eur: 30000 }).needsHuman).toBe(true);
+    expect(run({ ...exp, arr_eur: 29999 }).needsHuman).toBe(false);
+  });
+  it("keeps every reason and writes a brief", () => {
+    const a = run({ ...atRisk, arr_eur: 50000, days_to_renewal: 30, champion_left: true });
+    expect(a.humanReasons).toHaveLength(3);
+    expect(a.output.kind).toBe("brief");
+    for (const reason of a.humanReasons) expect(a.output.body).toContain(reason);
+    expect(a.output.body).toContain("2027-12-01");
+  });
+});
+
+describe("next action (first match wins)", () => {
+  it("open P1 comes first", () => {
+    expect(run({ open_p1_tickets: 1, licences_deployed: 10 }).action).toBe("Support recovery");
+  });
+  it("then deployment under 50%", () => {
+    expect(run({ licences_deployed: 49, logins_trend_90d_pct: -40 }).action).toBe(
+      "Deployment push",
+    );
+  });
+  it("then logins below -25%", () => {
+    expect(run({ logins_trend_90d_pct: -26, days_to_renewal: 10 }).action).toBe("Re-engagement");
+  });
+  it("then Expansion", () => {
+    expect(run({ logins_trend_90d_pct: 20, nps: 9, days_to_renewal: 10 }).action).toBe(
+      "Expansion offer",
+    );
+  });
+  it("then renewal within 90 days, otherwise adoption tips", () => {
+    expect(run({ days_to_renewal: 90 }).action).toBe("Renewal prep");
+    expect(run({ days_to_renewal: 91 }).action).toBe("Adoption tips");
+  });
+});
+
+describe("CSV", () => {
+  it("rejects a file with missing columns", () => {
+    expect(() => parseAccountsCsv("account_id,company_name\nA,B")).toThrow(/Missing columns/);
+  });
+});

@@ -12,6 +12,27 @@ import { useEffect, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
+import { AppHeader } from "@/components/app-header";
+import { AppSidebar } from "@/components/app-sidebar";
+import { SidebarProvider } from "@/components/ui/sidebar";
+import { Toaster } from "@/components/ui/sonner";
+import { AgentDataProvider } from "@/hooks/use-agent-data";
+import type { Account } from "@/lib/agent";
+import { parseAccountsCsv, SAMPLE_CSV_URL } from "@/lib/csv";
+
+async function loadSample(): Promise<{ accounts: Account[]; error: string | null }> {
+  try {
+    const res = await fetch(SAMPLE_CSV_URL, { signal: AbortSignal.timeout(10000) });
+    if (!res.ok) throw new Error(`status ${res.status}`);
+    return { accounts: parseAccountsCsv(await res.text()).accounts, error: null };
+  } catch (error) {
+    console.error("Sample accounts could not be loaded", error);
+    return {
+      accounts: [],
+      error: "The sample accounts could not be loaded. Reload the page, or upload a CSV file.",
+    };
+  }
+}
 
 function NotFoundComponent() {
   return (
@@ -81,23 +102,38 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Lovable App" },
-      { name: "description", content: "Lovable Generated Project" },
-      { name: "author", content: "Lovable" },
-      { property: "og:title", content: "Lovable App" },
-      { property: "og:description", content: "Lovable Generated Project" },
+      { title: "Scaled CS Agent" },
+      {
+        name: "description",
+        content:
+          "An AI and human-in-the-loop customer success console: the agent handles the volume, people handle what matters.",
+      },
+      { property: "og:title", content: "Scaled CS Agent" },
+      {
+        property: "og:description",
+        content:
+          "An AI and human-in-the-loop customer success console: the agent handles the volume, people handle what matters.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
-      { name: "twitter:site", content: "@Lovable" },
     ],
     links: [
       {
         rel: "stylesheet",
         href: appCss,
       },
-      { rel: "icon", href: "/favicon.ico", type: "image/x-icon" },
+      { rel: "icon", href: "/favicon.svg", type: "image/svg+xml" },
+      { rel: "preconnect", href: "https://fonts.googleapis.com" },
+      { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
+      {
+        rel: "stylesheet",
+        href: "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Manrope:wght@600;700;800&display=swap",
+      },
     ],
   }),
+  // The sample data never changes during a visit, so fetch it once.
+  loader: () => loadSample(),
+  staleTime: Infinity,
   shellComponent: RootShell,
   component: RootComponent,
   notFoundComponent: NotFoundComponent,
@@ -120,11 +156,37 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  const sample = Route.useLoaderData();
 
   return (
     <QueryClientProvider client={queryClient}>
-      {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-      <Outlet />
+      <AgentDataProvider sample={sample.accounts} sampleError={sample.error}>
+        <SidebarProvider>
+          <div className="flex min-h-screen w-full">
+            <AppSidebar />
+            <div className="flex min-w-0 flex-1 flex-col">
+              <AppHeader />
+              <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 sm:px-6 lg:px-8">
+                {sample.error ? <SampleErrorNote message={sample.error} /> : null}
+                {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
+                <Outlet />
+              </main>
+            </div>
+          </div>
+        </SidebarProvider>
+        <Toaster position="bottom-right" />
+      </AgentDataProvider>
     </QueryClientProvider>
+  );
+}
+
+function SampleErrorNote({ message }: { message: string }) {
+  return (
+    <p
+      role="alert"
+      className="mb-6 rounded-lg border border-risk/30 bg-risk/10 px-4 py-3 text-sm text-risk-ink"
+    >
+      {message}
+    </p>
   );
 }
