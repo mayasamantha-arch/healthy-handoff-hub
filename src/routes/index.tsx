@@ -19,14 +19,24 @@ export const Route = createFileRoute("/")({
         content:
           "Portfolio overview: accounts, ARR, how much the agent handles and which accounts go to a person.",
       },
-      { property: "og:title", content: "Overview · Scaled CS Agent" },
+      {
+        property: "og:title",
+        content: "Scaled CS Agent: AI + human-in-the-loop customer success",
+      },
       {
         property: "og:description",
         content:
-          "Portfolio overview: accounts, ARR, how much the agent handles and which accounts go to a person.",
+          "Watch an AI agent score 300 accounts, draft outreach and hand the right ones to a human CSM.",
       },
+      { property: "og:url", content: "https://healthy-handoff-hub.lovable.app" },
+      {
+        property: "og:image",
+        content: "https://healthy-handoff-hub.lovable.app/og-image.png",
+      },
+      { property: "og:image:width", content: "1200" },
+      { property: "og:image:height", content: "630" },
       { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary" },
+      { name: "twitter:card", content: "summary_large_image" },
     ],
   }),
   component: Overview,
