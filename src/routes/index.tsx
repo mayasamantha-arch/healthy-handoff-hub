@@ -16,6 +16,7 @@ import { Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, Tooltip, XAxis, YAxi
 import { ReasonTags, SegmentBadge, segmentStyle } from "@/components/badges";
 import { SimulatedEmailNote } from "@/components/handover-bits";
 import { PageHeader, Panel } from "@/components/page-header";
+import { WeeklySummary } from "@/components/weekly-summary";
 import { ChartContainer } from "@/components/ui/chart";
 import { useAgentData, useHandovers } from "@/hooks/use-agent-data";
 import { SEGMENTS } from "@/lib/agent";
@@ -190,6 +191,8 @@ function Overview() {
           tone="bg-risk/12 text-risk-ink"
         />
       </div>
+
+      <WeeklySummary />
 
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         <Panel title="Segment distribution" hint="Accounts in each health segment">

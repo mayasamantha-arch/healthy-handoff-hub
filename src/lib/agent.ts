@@ -647,3 +647,128 @@ export function handoverKpis(states: HandoverState[]): HandoverKpis {
     escalations: sent.filter((s) => s.escalated).length,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Weekly digest of new handovers. The figures are worked out here; an AI model
+// only puts them into words (src/lib/weekly-summary.server.ts).
+// ---------------------------------------------------------------------------
+
+export const WEEK_H = 7 * 24;
+
+export interface WeeklyRow extends Handover, HandoverState {
+  /** Simulated hour at which the agent handed the account over. */
+  handoverAt: number;
+}
+
+export interface WeekDigest<T extends WeeklyRow = WeeklyRow> {
+  /** 1 = the first seven simulated days of the run. */
+  week: number;
+  fromHour: number;
+  toHour: number;
+  /** Accounts handed over in this week, largest ARR first. */
+  rows: T[];
+  arr: number;
+  /** Handover reasons in this week, most frequent first. */
+  reasons: { reason: string; count: number }[];
+  drafts: number;
+  acknowledged: number;
+  /** Sent but not acknowledged yet, largest ARR first. */
+  unresolved: T[];
+  escalated: number;
+}
+
+/** Week of the run in which a handover happened: hours 0–168 are week 1, and so on. */
+export function weekOf(handoverAt: number): number {
+  return Math.max(1, Math.ceil(handoverAt / WEEK_H));
+}
+
+/** Groups handovers by the week they were handed over in, with no gaps between weeks. */
+export function weeklyDigests<T extends WeeklyRow>(rows: T[]): WeekDigest<T>[] {
+  const last = rows.reduce((m, r) => Math.max(m, weekOf(r.handoverAt)), 0);
+  const out: WeekDigest<T>[] = [];
+  for (let week = 1; week <= last; week++) {
+    const mine = rows
+      .filter((r) => weekOf(r.handoverAt) === week)
+      .sort((a, b) => b.analysis.account.arr_eur - a.analysis.account.arr_eur);
+    const counts = new Map<string, number>();
+    for (const r of mine) {
+      for (const reason of r.analysis.humanReasons) {
+        counts.set(reason, (counts.get(reason) ?? 0) + 1);
+      }
+    }
+    out.push({
+      week,
+      fromHour: (week - 1) * WEEK_H,
+      toHour: Math.min(week * WEEK_H, RUN_DAYS * 24),
+      rows: mine,
+      arr: mine.reduce((s, r) => s + r.analysis.account.arr_eur, 0),
+      reasons: [...counts.entries()]
+        .map(([reason, count]) => ({ reason, count }))
+        .sort((a, b) => b.count - a.count),
+      drafts: mine.filter((r) => r.status === "Draft").length,
+      acknowledged: mine.filter((r) => r.status === "Acknowledged").length,
+      unresolved: mine.filter((r) => r.status !== "Draft" && r.status !== "Acknowledged"),
+      escalated: mine.filter((r) => r.escalated).length,
+    });
+  }
+  return out;
+}
+
+/** The plain figures of one week that the AI model is asked to summarise. */
+export interface WeekFacts {
+  week: number;
+  period: string;
+  handovers: number;
+  arrEur: number;
+  drafts: number;
+  acknowledged: number;
+  unresolvedCount: number;
+  escalated: number;
+  reasons: { reason: string; count: number }[];
+  /** The largest accounts handed over this week. */
+  topAccounts: {
+    company: string;
+    arrEur: number;
+    segment: string;
+    healthScore: number;
+    daysToRenewal: number;
+    reasons: string[];
+    csm: string;
+    status: string;
+  }[];
+  /** Sent handovers nobody has acknowledged yet. */
+  unresolved: { company: string; arrEur: number; csm: string; status: string }[];
+}
+
+export const WEEK_FACTS_TOP = 8;
+export const WEEK_FACTS_UNRESOLVED = 12;
+
+export function weekFacts(d: WeekDigest, period: string): WeekFacts {
+  return {
+    week: d.week,
+    period,
+    handovers: d.rows.length,
+    arrEur: d.arr,
+    drafts: d.drafts,
+    acknowledged: d.acknowledged,
+    unresolvedCount: d.unresolved.length,
+    escalated: d.escalated,
+    reasons: d.reasons,
+    topAccounts: d.rows.slice(0, WEEK_FACTS_TOP).map((r) => ({
+      company: r.analysis.account.company_name,
+      arrEur: r.analysis.account.arr_eur,
+      segment: r.analysis.segment,
+      healthScore: r.analysis.score,
+      daysToRenewal: r.analysis.account.days_to_renewal,
+      reasons: r.analysis.humanReasons,
+      csm: r.csm.name,
+      status: r.status,
+    })),
+    unresolved: d.unresolved.slice(0, WEEK_FACTS_UNRESOLVED).map((r) => ({
+      company: r.analysis.account.company_name,
+      arrEur: r.analysis.account.arr_eur,
+      csm: r.csm.name,
+      status: r.status,
+    })),
+  };
+}

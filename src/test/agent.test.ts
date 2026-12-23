@@ -9,7 +9,11 @@ import {
   handoverKpis,
   handoverState,
   simulatedReaction,
+  planHandovers,
   SLA_H,
+  weekFacts,
+  weeklyDigests,
+  type WeeklyRow,
   type Account,
 } from "@/lib/agent";
 import { parseAccountsCsv } from "@/lib/csv";
@@ -278,5 +282,66 @@ describe("handover emails", () => {
     expect(inTime).toBeGreaterThan(180);
     expect(never).toBeGreaterThan(0);
     expect(never).toBeLessThan(75);
+  });
+});
+
+describe("weekly handover digest", () => {
+  // Three accounts that need a human, handed over at the given simulated hours.
+  const rows = (hours: number[], clock: number, sent = true): WeeklyRow[] =>
+    planHandovers(
+      hours.map((_, i) =>
+        analyseAccount({
+          ...base,
+          account_id: `W-${i}`,
+          company_name: `Co ${i}`,
+          arr_eur: 10000 * (i + 1),
+          champion_left: true,
+        }),
+      ),
+    ).map((p, i) => {
+      const handoverAt = hours[i] ?? 0;
+      return {
+        ...p,
+        handoverAt,
+        ...handoverState(
+          { openAfter: 1, ackAfter: i === 0 ? 2 : null },
+          sent ? handoverAt : null,
+          null,
+          clock,
+        ),
+      };
+    });
+
+  it("groups new handovers by the week they were handed over in", () => {
+    const weeks = weeklyDigests(rows([10, 168, 400], 720));
+    expect(weeks.map((w) => [w.week, w.rows.length])).toEqual([
+      [1, 2],
+      [2, 0],
+      [3, 1],
+    ]);
+    expect(weeks[0]?.arr).toBe(30000);
+    expect(weeks[0]?.reasons).toEqual([{ reason: "Champion left", count: 2 }]);
+  });
+  it("unresolved means sent but not acknowledged; drafts are counted apart", () => {
+    const [week] = weeklyDigests(rows([10, 20, 30], 720));
+    expect(week?.acknowledged).toBe(1);
+    expect(week?.unresolved.map((r) => r.id)).toEqual(["W-2", "W-1"]);
+    expect(week?.escalated).toBe(2);
+    const [drafts] = weeklyDigests(rows([10, 20, 30], 720, false));
+    expect(drafts?.drafts).toBe(3);
+    expect(drafts?.unresolved).toEqual([]);
+  });
+  it("hands the model only the week's figures", () => {
+    const [week] = weeklyDigests(rows([10, 20, 30], 720));
+    if (!week) throw new Error("no week");
+    const facts = weekFacts(week, "1 Jan – 7 Jan");
+    expect(facts.handovers).toBe(3);
+    expect(facts.unresolvedCount).toBe(2);
+    expect(facts.topAccounts[0]).toMatchObject({
+      company: "Co 2",
+      arrEur: 30000,
+      status: "Escalated",
+    });
+    expect(facts.unresolved.map((u) => u.company)).toEqual(["Co 2", "Co 1"]);
   });
 });
